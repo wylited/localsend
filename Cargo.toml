@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/localsend-core", "crates/localsend-cli"]
+members = ["crates/localsend-core", "crates/localsend-cli", "crates/localsend-daemon"]
 
 [workspace.package]
 version = "0.4.0"
