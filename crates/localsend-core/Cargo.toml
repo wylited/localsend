@@ -1,0 +1,59 @@
+[package]
+name = "localsend-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "LocalSend v2.2 protocol engine: discovery, TLS identity, upload and download APIs"
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+if-addrs = { workspace = true, optional = true }
+mime_guess.workspace = true
+percent-encoding.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2 = { workspace = true, optional = true }
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+axum = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+reqwest.workspace = true
+
+[features]
+default = ["server", "client", "discovery"]
+server = ["dep:axum", "dep:hyper", "dep:hyper-util"]
+client = ["dep:reqwest"]
+discovery = ["dep:socket2", "dep:if-addrs", "client"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = "warn"
