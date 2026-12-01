@@ -10,6 +10,7 @@ use std::{
 use axum::{
     Extension, Json, Router,
     body::Body,
+    extract::rejection::JsonRejection,
     extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
@@ -256,8 +257,11 @@ async fn register(
     State(state): State<ServerState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Extension(peer): Extension<PeerIdentity>,
-    Json(mut device): Json<Device>,
+    payload: Result<Json<Device>, JsonRejection>,
 ) -> Response {
+    let Ok(Json(mut device)) = payload else {
+        return error(StatusCode::BAD_REQUEST, "Invalid body");
+    };
     let ip = addr.ip().to_canonical();
     if !state.sessions.register.check(ip).await {
         return error(StatusCode::TOO_MANY_REQUESTS, "Too many requests");
@@ -301,8 +305,11 @@ async fn prepare_upload(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Extension(peer): Extension<PeerIdentity>,
     Query(query): Query<HashMap<String, String>>,
-    Json(request): Json<PrepareUploadRequest>,
+    payload: Result<Json<PrepareUploadRequest>, JsonRejection>,
 ) -> Response {
+    let Ok(Json(request)) = payload else {
+        return error(StatusCode::BAD_REQUEST, "Invalid body");
+    };
     let ip = addr.ip().to_canonical();
     if !state.sessions.prepare.check(ip).await {
         return error(StatusCode::TOO_MANY_REQUESTS, "Too many requests");
@@ -643,10 +650,15 @@ async fn cancel(
                 .is_none_or(|id| &session.id == id)
     });
     if matches && let Some(session) = slot.take() {
+        session.cancel.cancel();
         let _ = state.events.send(ServerEvent::SessionEnded {
             session_id: session.id,
             reason: SessionEndReason::Cancelled,
         });
+    } else if let Some(session_id) = params.session_id {
+        let _ = state
+            .events
+            .send(ServerEvent::CancelReceived { ip, session_id });
     }
     StatusCode::OK.into_response()
 }

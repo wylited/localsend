@@ -295,7 +295,8 @@ pub async fn start(
                     let store = store.clone();
                     let device = device.clone();
                     let peer_device = peer.clone();
-                    let expected = Some(peer_device.fingerprint.clone());
+                    let expected =
+                        (protocol == Protocol::Https).then(|| peer_device.fingerprint.clone());
                     tokio::spawn(async move {
                         let _reply_permit = reply_permit;
                         match PeerClient::new(addr, protocol, &identity, expected.as_deref()) {
