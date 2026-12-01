@@ -13,7 +13,7 @@ name = "localsend"
 path = "src/main.rs"
 
 [dependencies]
-localsend-core = { path = "../localsend-core" }
+localsend-core = { version = "0.4.0", path = "../localsend-core" }
 clap.workspace = true
 directories.workspace = true
 indicatif.workspace = true
