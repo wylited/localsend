@@ -78,8 +78,7 @@ impl PeerStore {
         map.retain(|_, p| now.duration_since(p.last_seen) < self.ttl);
         if let Some(existing) = map.get(&peer.id) {
             let downgrade = (existing.verified && !peer.verified)
-                || (existing.protocol == Protocol::Https && peer.protocol == Protocol::Http)
-                || (existing.verified && existing.addr != peer.addr);
+                || (existing.protocol == Protocol::Https && peer.protocol == Protocol::Http);
             if downgrade {
                 let mut keep = existing.clone();
                 keep.last_seen = now;
@@ -176,7 +175,7 @@ impl DiscoveryHandle {
 
 /// Start announcing and listening on the multicast group.
 pub async fn start(
-    device: Device,
+    device: Arc<RwLock<Device>>,
     identity: Identity,
     store: PeerStore,
     port: u16,
@@ -189,8 +188,7 @@ pub async fn start(
 
     {
         let socket = socket.clone();
-        let mut device = device.clone();
-        device.announce = Some(true);
+        let device = device.clone();
         let cancel = cancel.clone();
         tracker.spawn(async move {
             let group = SocketAddrV4::new(MULTICAST_IPV4, port);
@@ -201,16 +199,16 @@ pub async fn start(
             ];
             let mut burst_step = 0usize;
             loop {
-                let payload = match device.to_json() {
+                let mut current = device.read().await.clone();
+                current.announce = Some(true);
+                let payload = match current.to_json() {
                     Ok(json) => json,
                     Err(e) => {
                         tracing::warn!(error = %e, "cannot encode announcement");
                         continue;
                     }
                 };
-                if let Err(e) = socket.send_to(payload.as_bytes(), group).await {
-                    tracing::debug!(error = %e, "multicast send failed");
-                }
+                send_announcement(&socket, payload.as_bytes(), group).await;
                 let delay = match BURST.get(burst_step) {
                     Some(delay) => {
                         burst_step += 1;
@@ -231,7 +229,7 @@ pub async fn start(
         let cancel = cancel.clone();
         let store = store.clone();
         let identity = identity.clone();
-        let our_fingerprint = device.fingerprint.clone();
+        let our_fingerprint = device.read().await.fingerprint.clone();
         let reply_slots = Arc::new(tokio::sync::Semaphore::new(8));
         let mut recent: HashMap<IpAddr, Instant> = HashMap::new();
         tracker.spawn(async move {
@@ -301,7 +299,8 @@ pub async fn start(
                     tokio::spawn(async move {
                         let _reply_permit = reply_permit;
                         match PeerClient::new(addr, protocol, &identity, expected.as_deref()) {
-                            Ok(client) => match client.register(&device).await {
+                            Ok(client) => match client.register(&device.read().await.clone()).await
+                            {
                                 Ok(_) => {
                                     store
                                         .upsert(Peer {
@@ -367,6 +366,40 @@ fn multicast_socket(port: u16) -> Result<std::net::UdpSocket> {
     }
     socket.set_nonblocking(true)?;
     Ok(socket.into())
+}
+
+/// Send one announcement per IPv4 interface.
+///
+/// Binding a wildcard socket joins the group everywhere but otherwise lets the
+/// routing table pick a single egress interface, which is wrong on multi-homed
+/// hosts. `IP_MULTICAST_IF` is set before each send; when that is unavailable
+/// the datagram still goes out once via the default route.
+async fn send_announcement(socket: &UdpSocket, payload: &[u8], group: SocketAddrV4) {
+    #[cfg(unix)]
+    {
+        let mut sent = false;
+        if let Ok(interfaces) = if_addrs::get_if_addrs() {
+            for interface in interfaces {
+                let IpAddr::V4(ip) = interface.ip() else {
+                    continue;
+                };
+                let sock = socket2::SockRef::from(socket);
+                if sock.set_multicast_if_v4(&ip).is_err() {
+                    continue;
+                }
+                match socket.send_to(payload, group).await {
+                    Ok(_) => sent = true,
+                    Err(error) => tracing::debug!(%error, "multicast send failed"),
+                }
+            }
+        }
+        if sent {
+            return;
+        }
+    }
+    if let Err(error) = socket.send_to(payload, group).await {
+        tracing::debug!(%error, "multicast send failed");
+    }
 }
 
 /// Whether an address is on a local/private network (the protocol's scope).

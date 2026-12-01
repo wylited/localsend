@@ -2,8 +2,8 @@
 //! server, the peer table and the transfer client.
 
 use std::{
-    collections::BTreeMap,
-    net::SocketAddr,
+    collections::{BTreeMap, HashMap},
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -16,7 +16,7 @@ use std::{
 use futures_util::Stream;
 use sha2::{Digest, Sha256};
 use tokio::{
-    sync::{RwLock, broadcast, mpsc, watch},
+    sync::{Mutex, RwLock, broadcast, mpsc, watch},
     task::JoinSet,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -144,24 +144,34 @@ impl Node {
         let server = server::serve(listener, state, cancel.clone()).await?;
 
         let discovery = if config.discovery {
-            Some(
-                discovery::start(
-                    device.clone(),
-                    identity.clone(),
-                    store.clone(),
-                    crate::model::DEFAULT_PORT,
-                    config.announce_interval,
-                    cancel.clone(),
-                )
-                .await?,
+            match discovery::start(
+                device_arc.clone(),
+                identity.clone(),
+                store.clone(),
+                crate::model::DEFAULT_PORT,
+                config.announce_interval,
+                cancel.clone(),
             )
+            .await
+            {
+                Ok(handle) => Some(handle),
+                Err(error) => {
+                    // Discovery is best-effort: a missing multicast route or a
+                    // port conflict must not prevent direct sends or receiving.
+                    tracing::warn!(%error, "discovery unavailable; continuing without it");
+                    None
+                }
+            }
         } else {
             None
         };
 
         let tracker = TaskTracker::new();
+        let outgoing: Arc<Mutex<HashMap<String, (IpAddr, CancellationToken)>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         {
             let store = store.clone();
+            let outgoing = outgoing.clone();
             let mut events = events_tx.subscribe();
             let cancel = cancel.clone();
             tracker.spawn(async move {
@@ -197,6 +207,14 @@ impl Node {
                                     .await;
                             }
                         }
+                        Ok(ServerEvent::CancelReceived { ip, session_id }) => {
+                            let entry = outgoing.lock().await.get(&session_id).cloned();
+                            if let Some((target_ip, token)) = entry
+                                && target_ip == ip
+                            {
+                                token.cancel();
+                            }
+                        }
                         Ok(_) => {}
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => break,
@@ -221,6 +239,7 @@ impl Node {
             tracker,
             server,
             discovery,
+            outgoing,
             limits: config.limits,
             download_dir: config.download_dir,
             protocol: config.protocol,
@@ -246,6 +265,7 @@ pub struct RunningNode {
     tracker: TaskTracker,
     server: ServerHandle,
     discovery: Option<DiscoveryHandle>,
+    outgoing: Arc<Mutex<HashMap<String, (IpAddr, CancellationToken)>>>,
     limits: crate::Limits,
     download_dir: PathBuf,
     protocol: Protocol,
@@ -507,6 +527,12 @@ impl<'a> SendBuilder<'a> {
         let task_cancel = cancel.clone();
         let events = event_tx.clone();
         let started = std::time::Instant::now();
+        let outgoing = self.node.outgoing.clone();
+        let target_ip = addr.ip().to_canonical();
+        outgoing
+            .lock()
+            .await
+            .insert(session_id.clone(), (target_ip, cancel.clone()));
         let task = tokio::spawn(async move {
             let result = run_uploads(
                 task_client,
@@ -522,19 +548,20 @@ impl<'a> SendBuilder<'a> {
             match &result {
                 Ok(summary) => {
                     let _ = events.send(TransferEvent::Finished {
-                        session_id: task_session,
+                        session_id: task_session.clone(),
                     });
                     progress_tx.send_modify(|p| p.done = true);
                     let _ = summary;
                 }
                 Err(e) => {
                     let _ = events.send(TransferEvent::Failed {
-                        session_id: task_session,
+                        session_id: task_session.clone(),
                         error: e.to_string(),
                     });
                     progress_tx.send_modify(|p| p.done = true);
                 }
             }
+            outgoing.lock().await.remove(&task_session);
             result.map(|mut summary| {
                 summary.elapsed = started.elapsed();
                 summary

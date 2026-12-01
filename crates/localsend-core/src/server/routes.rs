@@ -25,8 +25,20 @@ use super::{
     save::{SaveOptions, save_body},
     session::{FileStatus, PinCheck, SessionFile, UploadSession},
 };
+const CONTENT_DISPOSITION_ENCODE_SET: &percent_encoding::AsciiSet =
+    &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'!')
+        .remove(b'~')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+
 use crate::{
-    config::WebMode,
+    config::{IncomingPolicy, WebMode},
     model::{
         Device, ErrorResponse, PrepareDownloadResponse, PrepareUploadRequest, PrepareUploadResponse,
     },
@@ -365,9 +377,10 @@ async fn prepare_upload(
         armed: true,
     });
 
-    if !state
-        .incoming_available
-        .load(std::sync::atomic::Ordering::Acquire)
+    if state.incoming_policy == IncomingPolicy::Reject
+        && !state
+            .incoming_available
+            .load(std::sync::atomic::Ordering::Acquire)
     {
         clear_session(&state, &session_id).await;
         return forbidden("No application is accepting transfers");
@@ -734,12 +747,10 @@ async fn download(
         }
     };
     let stream = tokio_util::io::ReaderStream::new(file);
+    let file_name = metadata.file_name.replace('/', "-");
     let disposition = format!(
         "attachment; filename=\"{}\"",
-        percent_encoding::utf8_percent_encode(
-            &metadata.file_name,
-            percent_encoding::NON_ALPHANUMERIC
-        )
+        percent_encoding::utf8_percent_encode(&file_name, CONTENT_DISPOSITION_ENCODE_SET)
     );
 
     Response::builder()

@@ -104,7 +104,7 @@ async fn receive_with(
                             return end_result(reason);
                         }
                     }
-                    Ok(ServerEvent::Register { .. }) => {}
+                    Ok(ServerEvent::Register { .. } | ServerEvent::CancelReceived { .. }) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => {
                         return Err(CliError::runtime("server event stream closed"));

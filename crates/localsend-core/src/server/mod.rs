@@ -63,6 +63,13 @@ pub enum ServerEvent {
         /// Cumulative bytes.
         bytes: u64,
     },
+    /// A receiver cancelled an outgoing transfer.
+    CancelReceived {
+        /// Receiver address.
+        ip: std::net::IpAddr,
+        /// Session id from the sender.
+        session_id: String,
+    },
     /// A session reached a terminal state.
     SessionEnded {
         /// Session id.

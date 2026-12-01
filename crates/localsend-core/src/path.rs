@@ -31,6 +31,9 @@ pub fn sanitize_relative(name: &str) -> Result<PathBuf, Error> {
     if name.contains('\0') {
         return Err(Error::InvalidPath(name.into()));
     }
+    if name.len() >= 2 && name.as_bytes()[1] == b':' && name.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(Error::InvalidPath(name.into()));
+    }
     let mut out = PathBuf::new();
     let mut depth = 0usize;
     for segment in name.split('/') {
@@ -48,7 +51,7 @@ pub fn sanitize_segment(segment: &str) -> Result<String, Error> {
     if segment.is_empty() || segment == "." || segment == ".." {
         return Err(Error::InvalidPath(segment.into()));
     }
-    if segment.contains(['\\', '\0', ':', '/']) {
+    if segment.contains(['\\', '\0', '/']) {
         return Err(Error::InvalidPath(segment.into()));
     }
     if segment.chars().any(char::is_control) || contains_bidi_control(segment) {
@@ -59,10 +62,11 @@ pub fn sanitize_segment(segment: &str) -> Result<String, Error> {
     if trimmed.is_empty() {
         return Err(Error::InvalidPath(segment.into()));
     }
-    let mut value = if is_reserved(trimmed) {
+    let trimmed = trimmed.replace(':', "_");
+    let mut value = if is_reserved(&trimmed) {
         format!("_{trimmed}")
     } else {
-        trimmed.to_owned()
+        trimmed
     };
     truncate_utf8(&mut value, MAX_SEGMENT_BYTES);
     Ok(value)
@@ -218,6 +222,14 @@ mod tests {
         ] {
             assert!(sanitize_relative(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn colon_is_replaced_not_rejected() {
+        assert_eq!(
+            sanitize_segment("Meeting 10:30.txt").unwrap(),
+            "Meeting 10_30.txt"
+        );
     }
 
     #[test]
