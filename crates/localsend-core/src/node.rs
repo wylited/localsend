@@ -181,17 +181,21 @@ impl Node {
                                 addr.set_port(device.port);
                             }
                             let protocol = device.protocol;
-                            store
-                                .upsert(Peer {
-                                    id: device.fingerprint.clone(),
-                                    alias: device.alias.clone(),
-                                    device,
-                                    addr,
-                                    protocol,
-                                    last_seen: Instant::now(),
-                                    verified: cert_fingerprint.is_some(),
-                                })
-                                .await;
+                            // Match the official core: only a fingerprint proven
+                            // by a client certificate is an identity.
+                            if cert_fingerprint.is_some() {
+                                store
+                                    .upsert(Peer {
+                                        id: device.fingerprint.clone(),
+                                        alias: device.alias.clone(),
+                                        device,
+                                        addr,
+                                        protocol,
+                                        last_seen: Instant::now(),
+                                        verified: true,
+                                    })
+                                    .await;
+                            }
                         }
                         Ok(_) => {}
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
