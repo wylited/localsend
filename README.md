@@ -1,13 +1,12 @@
 # localsend-rs
 
 A Rust implementation of the [LocalSend](https://localsend.org) **v2.2** protocol:
-a protocol engine, an ergonomic CLI, and a long-running daemon. Interoperates with the
-official LocalSend app and other implementations on the same LAN.
+a protocol engine and an ergonomic CLI. Interoperates with the official LocalSend app
+and other implementations on the same LAN.
 
 ```
 crates/localsend-core    library: identity/TLS, discovery, upload + download APIs
 crates/localsend-cli     bin `localsend`: send, receive, devices, link, config
-crates/localsend-daemon  bin `localsend-daemon`: background node with a JSON IPC socket
 ```
 
 ## What works
@@ -100,19 +99,11 @@ Configuration lives in `~/.config/localsend/config.toml`; precedence is
 `3` no peer, `4` rejected, `5` cancelled, `6` checksum. `--json` emits newline-delimited events for
 scripting.
 
-## Daemon
+## Background service
 
-```sh
-localsend-daemon run --alias workstation --dir ~/Downloads --pin 1234
-localsend-daemon status
-localsend-daemon devices
-localsend-daemon send phone ./file.bin
-localsend-daemon stop
-```
-
-The daemon keeps one node (and one identity) alive, queues incoming requests for
-`accept`/`reject`, and speaks newline-delimited JSON over a Unix socket
-(`$XDG_RUNTIME_DIR/localsend/daemon.sock`, mode 0600). Run it under systemd/launchd.
+The long-running daemon lives in the separate
+[demonsend](https://github.com/wylited/demonsend) repository, which builds on
+`localsend-core` and ships systemd/launchd units and a JSON IPC socket.
 
 ## Build and test
 

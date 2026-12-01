@@ -228,14 +228,14 @@ async fn check_pin(
     state: &ServerState,
     query: &HashMap<String, String>,
     ip: IpAddr,
-) -> Result<(), Response> {
+) -> Option<Response> {
     let pin = state.pin.read().await.clone();
     let candidate = query.get("pin").map(String::as_str);
     match state.sessions.pins.check(pin.as_ref(), ip, candidate).await {
-        PinCheck::NotRequired | PinCheck::Ok => Ok(()),
-        PinCheck::Required => Err(error(StatusCode::UNAUTHORIZED, "PIN required")),
-        PinCheck::Invalid => Err(error(StatusCode::UNAUTHORIZED, "Invalid PIN")),
-        PinCheck::Blocked => Err(error(StatusCode::TOO_MANY_REQUESTS, "Too many requests")),
+        PinCheck::NotRequired | PinCheck::Ok => None,
+        PinCheck::Required => Some(error(StatusCode::UNAUTHORIZED, "PIN required")),
+        PinCheck::Invalid => Some(error(StatusCode::UNAUTHORIZED, "Invalid PIN")),
+        PinCheck::Blocked => Some(error(StatusCode::TOO_MANY_REQUESTS, "Too many requests")),
     }
 }
 
@@ -295,7 +295,7 @@ async fn prepare_upload(
     if !state.sessions.prepare.check(ip).await {
         return error(StatusCode::TOO_MANY_REQUESTS, "Too many requests");
     }
-    if let Err(response) = check_pin(&state, &query, ip).await {
+    if let Some(response) = check_pin(&state, &query, ip).await {
         return response;
     }
     if request.info.validate().is_err() {
@@ -667,7 +667,7 @@ async fn prepare_download(
         }
     }
 
-    if let Err(response) = check_pin(&state, &query, ip).await {
+    if let Some(response) = check_pin(&state, &query, ip).await {
         return response;
     }
 
